@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Insights",
+    "description": "Cross-session knowledge base and session timeline: extract decisions, todos, bugs and configs from the session event stream, with search tools and a visual viewer.",
+    "detail": "docs/DETAIL.md"
+  }
+}
