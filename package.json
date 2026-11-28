@@ -1,0 +1,13 @@
+{
+  "name": "dsh-insights",
+  "version": "0.1.0",
+  "description": "Cross-session knowledge base and session timeline viewer for DeepSeek Harness",
+  "type": "module",
+  "exports": {
+    ".": "./src/core/timeline.js",
+    "./knowledge": "./src/core/knowledge.js"
+  },
+  "scripts": { "test": "node --test tests/", "viewer": "node src/web/server.mjs" },
+  "keywords": ["dsh-plugin", "deepseek-harness", "knowledge", "timeline"],
+  "license": "MIT"
+}
