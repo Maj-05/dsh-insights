@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-insights
+      name: '@local/dsh-insights'
