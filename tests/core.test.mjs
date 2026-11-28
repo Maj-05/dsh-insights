@@ -1,0 +1,76 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { projectEvent, buildTimeline, timelineStats } from '../src/core/timeline.js'
+import { extractFromText, extractFromTimeline, KnowledgeBase } from '../src/core/knowledge.js'
+
+test('projectEvent 映射常见事件', () => {
+  const e = projectEvent({ type: 'user', seq: 1, timestamp: '2026-01-01T00:00:00Z', text: '你好' })
+  assert.equal(e.kind, 'user')
+  assert.equal(e.title, '用户消息')
+  assert.equal(e.detail, '你好')
+  assert.equal(e.known, true)
+})
+
+test('projectEvent 未知事件保留', () => {
+  const e = projectEvent({ type: 'custom/thing', seq: 2, at: 100, text: 'x' })
+  assert.equal(e.known, false)
+  assert.equal(e.kind, 'custom/thing')
+})
+
+test('工具调用/结果标题', () => {
+  assert.match(projectEvent({ type: 'tool-call', name: 'bash' }).title, /bash/)
+  assert.match(projectEvent({ type: 'tool-result', tool: 'edit' }).title, /edit/)
+})
+
+test('buildTimeline 按 seq 排序', () => {
+  const tl = buildTimeline([
+    { type: 'user', seq: 3, text: 'c' },
+    { type: 'assistant', seq: 1, text: 'a' },
+    { type: 'tool-call', seq: 2, name: 'x' },
+  ])
+  assert.deepEqual(tl.map(x => x.seq), [1, 2, 3])
+})
+
+test('timelineStats 统计', () => {
+  const tl = buildTimeline([
+    { type: 'user', seq: 1, at: 1000, text: 'a' },
+    { type: 'tool-call', seq: 2, at: 2000, name: 'x' },
+    { type: 'tool-result', seq: 3, at: 3000, detail: 'Error: fail' },
+    { type: 'assistant', seq: 4, at: 5000, text: 'b' },
+  ])
+  const s = timelineStats(tl)
+  assert.equal(s.total, 4)
+  assert.equal(s.toolCalls, 1)
+  assert.equal(s.toolErrors, 1)
+  assert.equal(s.durationMs, 4000)
+})
+
+test('extractFromText 抽取决策/待办/问题', () => {
+  const items = extractFromText('我们决定用 SQLite 做存储。下次要补上索引。遇到一个 bug 是路径转义。', { sessionId: 's1', seq: 1 })
+  const types = items.map(x => x.type)
+  assert.ok(types.includes('decision'))
+  assert.ok(types.includes('todo'))
+  assert.ok(types.includes('bug'))
+})
+
+test('extractFromTimeline 只从相关事件抽取', () => {
+  const tl = buildTimeline([
+    { type: 'user', seq: 1, text: '结论：需要加缓存。' },
+    { type: 'turn-end', seq: 2, text: '结论：这条不应被抽。' },
+  ])
+  const out = extractFromTimeline(tl, { sessionId: 's1' })
+  assert.ok(out.length >= 1)
+  assert.ok(out.every(x => x.text.includes('需要加缓存') || x.text.includes('缓存')))
+})
+
+test('KnowledgeBase 去重/检索/统计/序列化', () => {
+  const kb = new KnowledgeBase()
+  kb.add(extractFromText('决定用 TypeScript。决定用 TypeScript。配置 min=1。', { sessionId: 's1' }))
+  assert.equal(kb.stats().total, 2) // 去重
+  const r = kb.search('typescript')
+  assert.ok(r.length >= 1)
+  assert.ok(kb.stats().byType.decision >= 1)
+  const json = kb.toJSON()
+  const kb2 = KnowledgeBase.fromJSON(json)
+  assert.equal(kb2.stats().total, kb.stats().total)
+})
