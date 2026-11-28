@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Insights · 会话洞察",
+    "description": "跨会话知识库与会话时间线：从会话事件流中提取决策、待办、问题与配置，提供检索工具与可视化查看器。",
+    "detail": "docs/DETAIL.md"
+  }
+}
