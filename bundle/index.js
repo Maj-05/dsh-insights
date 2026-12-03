@@ -4,8 +4,8 @@
  * 规则遵循：session log 是唯一真相源；本插件从 session/event 派生状态，
  * 不追加新事件类型、不改写 log。知识存到自己的 storage domain（可选注入）。
  */
-import { projectEvent, buildTimeline, timelineStats } from '../core/timeline.js'
-import { extractFromTimeline, KnowledgeBase } from '../core/knowledge.js'
+import { projectEvent, buildTimeline, timelineStats } from './core/timeline.js'
+import { extractFromTimeline, KnowledgeBase } from './core/knowledge.js'
 
 export function apply(ctx) {
   const log = ctx.logger

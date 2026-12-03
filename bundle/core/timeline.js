@@ -1,0 +1,90 @@
+/**
+ * 会话时间线构建 —— 把 DSH session 事件投影成可读时间线。
+ * 纯函数、零依赖，可 Node 单测。
+ *
+ * DSH 事件信封：{ seq, type, timestamp, sessionId, ...payload }
+ * 未知类型按 ignorable 处理，不丢信息。
+ */
+
+const KNOWN = new Set([
+  'user', 'assistant', 'tool-call', 'tool-result', 'command', 'context',
+  'compaction', 'system-prompt', 'turn-trigger', 'turn-end', 'turn-error',
+  'question-reply', 'steering', 'agent/inbox/inserted', 'workflow-run',
+])
+
+/** 构建一个时间线项：{ seq, at, kind, title, detail, actors } */
+export function projectEvent(event) {
+  if (!event || typeof event !== 'object') return null
+  const type = event.type || event.kind || 'unknown'
+  const at = event.timestamp || event.at || event.time || Date.now()
+  const item = {
+    seq: event.seq ?? event.sequence ?? null,
+    at,
+    kind: type,
+    title: titleOf(type, event),
+    detail: detailOf(type, event),
+    actors: actorOf(event),
+    known: KNOWN.has(type),
+  }
+  return item
+}
+
+function titleOf(type, e) {
+  switch (type) {
+    case 'user': return '用户消息'
+    case 'assistant': return '助手回复'
+    case 'tool-call': return `调用工具：${e.name || e.tool || '?'}`
+    case 'tool-result': return `工具结果：${e.name || e.tool || '?'}`
+    case 'command': return `命令：${e.line || e.command || ''}`
+    case 'compaction': return '上下文压缩'
+    case 'context': return '上下文注入'
+    case 'system-prompt': return '系统提示词'
+    case 'turn-trigger': return '回合开始'
+    case 'turn-end': return '回合结束'
+    case 'turn-error': return '回合出错'
+    case 'question-reply': return '问题回答'
+    case 'workflow-run': return `工作流：${e.name || ''}`
+    default: return type
+  }
+}
+
+function detailOf(type, e) {
+  const text = e.text || e.content || e.message || e.output || e.result || e.summary || e.detail
+  if (text == null) return ''
+  if (typeof text === 'string') return text.slice(0, 600)
+  try { return JSON.stringify(text).slice(0, 600) } catch { return String(text).slice(0, 600) }
+}
+
+function actorOf(e) {
+  const a = []
+  if (e.agent) a.push(String(e.agent))
+  if (e.model) a.push(String(e.model))
+  return a
+}
+
+/** 从事件数组构建时间线（按 seq 或时间排序） */
+export function buildTimeline(events = []) {
+  const items = events.map(projectEvent).filter(Boolean)
+  items.sort((a, b) => (a.seq ?? a.at) - (b.seq ?? b.at))
+  return items
+}
+
+/** 时间线统计 */
+export function timelineStats(items) {
+  const byKind = {}
+  let toolCalls = 0, toolErrors = 0
+  for (const it of items) {
+    byKind[it.kind] = (byKind[it.kind] || 0) + 1
+    if (it.kind === 'tool-call') toolCalls++
+    if (it.kind === 'tool-result' && /error|fail/i.test(it.detail)) toolErrors++
+  }
+  const first = items[0]?.at
+  const last = items[items.length - 1]?.at
+  return {
+    total: items.length,
+    byKind,
+    toolCalls,
+    toolErrors,
+    durationMs: first && last ? new Date(last) - new Date(first) : 0,
+  }
+}
