@@ -69,6 +69,48 @@ export function buildTimeline(events = []) {
   return items
 }
 
+/**
+ * 记忆溯源：为一条知识找到它在时间线里的"诞生现场"。
+ *
+ * 知识条目本身只记 `sessionId` + `seq`（抽取它的那条事件）。真正有用的不是
+ * 那一条，而是它前后发生了什么 —— 谁说的、之前调了什么工具、之后做了什么
+ * 决定。这里把窗口展开，并把命中的那一条标出来，让 Web 端可以高亮跳转。
+ *
+ * window 是前后各取多少条；默认 3，足够看见因果，又不至于淹没重点。
+ */
+export function provenanceOf(knowledge, timelines, { window = 3 } = {}) {
+  if (!knowledge || typeof knowledge !== 'object') return null
+  const sessionId = knowledge.sessionId
+  if (!sessionId) return null
+  const items = timelines?.[sessionId]
+  if (!Array.isArray(items) || items.length === 0) {
+    return { sessionId, found: false, seq: knowledge.seq ?? null, items: [], index: -1 }
+  }
+
+  // 优先按 seq 精确匹配；知识来自没有 seq 的老事件时退化为按文本包含查找。
+  let index = -1
+  if (knowledge.seq != null) index = items.findIndex((it) => it.seq === knowledge.seq)
+  if (index === -1 && knowledge.text) {
+    const needle = String(knowledge.text).slice(0, 40)
+    index = items.findIndex((it) => String(it.detail || '').includes(needle))
+  }
+
+  if (index === -1) {
+    return { sessionId, found: false, seq: knowledge.seq ?? null, items: [], index: -1 }
+  }
+
+  const start = Math.max(0, index - window)
+  const end = Math.min(items.length, index + window + 1)
+  return {
+    sessionId,
+    found: true,
+    seq: items[index].seq ?? knowledge.seq ?? null,
+    index,          // 命中项在完整时间线里的下标
+    start,          // 窗口在完整时间线里的起点
+    items: items.slice(start, end),
+  }
+}
+
 /** 时间线统计 */
 export function timelineStats(items) {
   const byKind = {}

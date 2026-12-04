@@ -8,8 +8,8 @@
 
 | 部分 | 位置 | 说明 |
 |---|---|---|
-| Host 插件 | `bundle/` | 订阅会话事件、提取知识、注册 agent 工具 |
-| 核心逻辑 | `src/core/` | 时间线投影 + 知识提取（纯函数、零依赖） |
+| Host 插件 | `bundle/` | 订阅会话事件、提取知识、注册 agent 工具；`bundle/core/` 是 `src/core/` 的打包副本 |
+| 核心逻辑 | `src/core/` | 时间线投影 + 知识提取 + 溯源定位（纯函数、零依赖） |
 | Web 查看器 | `src/web/server.mjs` | 独立 HTTP 服务，展示时间线与知识库 |
 
 ## Agent 工具
@@ -23,18 +23,46 @@
 node src/web/server.mjs        # http://127.0.0.1:7790
 ```
 
-读取 `insights-data.json`（Host 插件可导出的知识/时间线快照）并以网页展示。
+读取 `insights-data.json`（Host 插件导出的知识与时间线快照）并以网页展示。
+
+### 数据从哪来
+
+Host 插件订阅 `session/event`，按事件增量更新内存状态，并**节流导出**
+（首个事件后立即写，之后最多每 5 秒一次）到：
+
+- `ctx.options.insightsDataFile`，或
+- 环境变量 `INSIGHTS_DATA_FILE`，或
+- 默认 `$PWD/insights-data.json`
+
+快照形状是查看器的契约：`{ knowledge: [...], timelines: { [sessionId]: items[] } }`。
+插件卸载时（`ctx.effect` 清理）还会补写一次，避免节流中的改动丢失。
+
+### 记忆溯源
+
+知识库每一条都可以点。点击后：
+
+1. 自动切到它所属的会话；
+2. 时间线只渲染**命中事件前后各 3 条**上下文；
+3. 命中那一行高亮并标「知识来源」，其余行淡化；
+4. 顶部提示栏说明它在会话里的位置（第 N/M 条），点「返回全部」恢复全量。
+
+定位优先用知识条目自带的 `seq` 精确匹配；老数据没有 `seq` 时退化为按文本包含
+查找。找不到时不会假装成功，而是明确提示该会话里已无此事件（可能已被裁剪）。
+纯逻辑在 `src/core/timeline.js` 的 `provenanceOf()`，前端内联同构实现，零依赖。
 
 ## 设计取舍
 
 - **确定性提取**：规则驱动，不靠 LLM 猜测；LLM 只作为可选增强点（未接入）
 - **尊重 log**：只订阅、只派生；不 `Session.append()`、不造事件类型
-- **可测试**：11 个测试覆盖时间线投影、知识抽取、去重检索、Web 渲染与 HTTP
+- **知识可回溯**：每条知识保留 `sessionId` + `seq`，能回到它的诞生现场，
+  而不是给出一个无法验证的结论
+- **可测试**：16 个测试覆盖时间线投影、知识抽取、去重检索、溯源定位、Web 渲染与 HTTP
 
 ## 测试
 
 ```bash
-node --test tests/   # 11 项全过
+node --test tests/              # 16 项全过
+node scripts/verify-bundle.mjs bundle   # 校验可安装的 DSH bundle
 ```
 
 ## 许可

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectEvent, buildTimeline, timelineStats } from '../src/core/timeline.js'
+import { projectEvent, buildTimeline, timelineStats, provenanceOf } from '../src/core/timeline.js'
 import { extractFromText, extractFromTimeline, KnowledgeBase } from '../src/core/knowledge.js'
 
 test('projectEvent 映射常见事件', () => {
@@ -73,4 +73,49 @@ test('KnowledgeBase 去重/检索/统计/序列化', () => {
   const json = kb.toJSON()
   const kb2 = KnowledgeBase.fromJSON(json)
   assert.equal(kb2.stats().total, kb.stats().total)
+})
+
+
+test('provenanceOf 按 seq 定位并展开前后窗口', () => {
+  const tl = buildTimeline([
+    { type: 'user', seq: 1, at: 1000, text: 'a' },
+    { type: 'user', seq: 2, at: 2000, text: '结论：用 SQLite。' },
+    { type: 'tool-call', seq: 3, at: 3000, name: 'bash' },
+    { type: 'assistant', seq: 4, at: 4000, text: 'b' },
+    { type: 'user', seq: 5, at: 5000, text: '决定改用 FTS5。' },
+    { type: 'turn-end', seq: 6, at: 6000 },
+  ])
+  const k = { type: 'decision', text: '改用 FTS5', sessionId: 's1', seq: 5 }
+  const p = provenanceOf(k, { s1: tl }, { window: 1 })
+  assert.equal(p.found, true)
+  assert.equal(p.index, 4)
+  assert.equal(p.seq, 5)
+  assert.equal(p.items.length, 3)
+  assert.equal(p.items[1].seq, 5)
+})
+
+test('provenanceOf 在 seq 缺失时退化为文本匹配', () => {
+  const tl = buildTimeline([
+    { type: 'user', seq: 1, at: 1000, text: '无关' },
+    { type: 'user', seq: 2, at: 2000, text: '这里提到 Durable Knowledge 的设计' },
+  ])
+  const p = provenanceOf({ text: 'Durable Knowledge', sessionId: 's1', seq: null }, { s1: tl })
+  assert.equal(p.found, true)
+  assert.equal(p.seq, 2)
+})
+
+test('provenanceOf 在会话/命中项缺失时安全返回', () => {
+  assert.equal(provenanceOf(null, {}), null)
+  assert.equal(provenanceOf({ sessionId: null }, {}), null)
+  const miss = provenanceOf({ sessionId: 'nope', seq: 9 }, {})
+  assert.equal(miss.found, false)
+  const noHit = provenanceOf({ sessionId: 's1', seq: 99, text: 'zzz' }, { s1: [{ seq: 1, at: 1, detail: 'x' }] })
+  assert.equal(noHit.found, false)
+})
+
+test('provenanceOf 窗口不越界', () => {
+  const tl = buildTimeline([{ type: 'user', seq: 1, at: 1, text: 'only' }])
+  const p = provenanceOf({ sessionId: 's1', seq: 1, text: 'only' }, { s1: tl }, { window: 5 })
+  assert.equal(p.start, 0)
+  assert.equal(p.items.length, 1)
 })
