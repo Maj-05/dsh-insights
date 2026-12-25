@@ -16,7 +16,7 @@ const KNOWN = new Set([
 export function projectEvent(event) {
   if (!event || typeof event !== 'object') return null
   const type = event.type || event.kind || 'unknown'
-  const at = event.timestamp || event.at || event.time || Date.now()
+  const at = event.timestamp ?? event.at ?? event.time ?? Date.now()
   const item = {
     seq: event.seq ?? event.sequence ?? null,
     at,
@@ -62,10 +62,23 @@ function actorOf(e) {
   return a
 }
 
-/** 从事件数组构建时间线（按 seq 或时间排序） */
+function timeMs(at) {
+  if (typeof at === 'string' && /^-?\d+$/.test(at)) return Number(at)
+  return new Date(at).getTime()
+}
+
+/** 序号齐全时按 seq 排序，否则统一用时间，避免混用序号和毫秒。 */
 export function buildTimeline(events = []) {
   const items = events.map(projectEvent).filter(Boolean)
-  items.sort((a, b) => (a.seq ?? a.at) - (b.seq ?? b.at))
+  if (items.every(item => item.seq != null)) {
+    items.sort((a, b) => a.seq - b.seq)
+  } else {
+    const key = item => {
+      const ms = timeMs(item.at)
+      return Number.isFinite(ms) ? ms : Infinity
+    }
+    items.sort((a, b) => key(a) - key(b))
+  }
   return items
 }
 
@@ -120,13 +133,12 @@ export function timelineStats(items) {
     if (it.kind === 'tool-call') toolCalls++
     if (it.kind === 'tool-result' && /error|fail/i.test(it.detail)) toolErrors++
   }
-  const first = items[0]?.at
-  const last = items[items.length - 1]?.at
+  const duration = timeMs(items.at(-1)?.at) - timeMs(items[0]?.at)
   return {
     total: items.length,
     byKind,
     toolCalls,
     toolErrors,
-    durationMs: first && last ? new Date(last) - new Date(first) : 0,
+    durationMs: Number.isFinite(duration) ? duration : 0,
   }
 }

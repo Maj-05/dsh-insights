@@ -31,6 +31,20 @@ test('buildTimeline 按 seq 排序', () => {
   assert.deepEqual(tl.map(x => x.seq), [1, 2, 3])
 })
 
+test('无序号的 ISO 时间戳按实际时刻排序，保留原时间和正确时长', () => {
+  const later = '2026-01-01T00:00:05Z'
+  const earlier = '2026-01-01T08:00:00+08:00'
+  const tl = buildTimeline([{ timestamp: later }, { timestamp: earlier }])
+  assert.deepEqual(tl.map(x => x.at), [earlier, later])
+  assert.equal(timelineStats(tl).durationMs, 5000)
+})
+
+test('混合序号的时间线不把序号当毫秒，保留零时间戳', () => {
+  const tl = buildTimeline([{ seq: 1, at: 2000 }, { timestamp: 0 }, { at: 1000 }])
+  assert.deepEqual(tl.map(x => x.at), [0, 1000, 2000])
+  assert.equal(timelineStats(tl).durationMs, 2000)
+})
+
 test('timelineStats 统计', () => {
   const tl = buildTimeline([
     { type: 'user', seq: 1, at: 1000, text: 'a' },
