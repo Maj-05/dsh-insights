@@ -5,12 +5,29 @@
 import http from 'node:http'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8' }
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))
 
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const displayFields = ['type', 'label', 'text', 'sessionId', 'at', 'seq', 'title', 'kind', 'detail']
+const isList = value => Array.isArray(value) && value.every(item =>
+  isRecord(item) && displayFields.every(key => item[key] == null || typeof item[key] !== 'object')
+)
+
+function isSnapshot(data) {
+  return isRecord(data) && isList(data.knowledge) && isRecord(data.timelines)
+    && Object.values(data.timelines).every(isList)
+}
+
+// HTML 解析器会识别字符串里的结束标签。先编码为 JS 字符串，再转义所有左尖括号。
+function inlineJSON(data) {
+  return JSON.stringify(JSON.stringify(data)).replaceAll('<', '\\u003c')
+}
+
 export class InsightsViewer {
-  constructor({ port = 7790, dataFile, dir = path.dirname(new URL(import.meta.url).pathname) } = {}) {
+  constructor({ port = 7790, dataFile, dir = path.dirname(fileURLToPath(import.meta.url)) } = {}) {
     this.port = port
     this.dataFile = dataFile
     this.dir = dir
@@ -19,7 +36,16 @@ export class InsightsViewer {
 
   async load() {
     if (!this.dataFile) return
-    try { this.data = JSON.parse(await fs.readFile(this.dataFile, 'utf8')) } catch {}
+    // 按请求顺序读取，避免较慢的旧读取覆盖新快照。
+    this.pending = (this.pending || Promise.resolve()).then(async () => {
+      try {
+        const next = JSON.parse(await fs.readFile(this.dataFile, 'utf8'))
+        if (isSnapshot(next)) this.data = next
+      } catch {
+        // 文件替换中或尚未写完，保留上次有效快照。
+      }
+    })
+    await this.pending
   }
 
   async start() {
@@ -31,11 +57,16 @@ export class InsightsViewer {
 
   async _handle(req, res) {
     const u = new URL(req.url, 'http://x')
+    const page = u.pathname === '/' || u.pathname === '/index.html'
+    if (page || u.pathname === '/api/data') {
+      await this.load()
+      res.setHeader('Cache-Control', 'no-store')
+    }
     if (u.pathname === '/api/data') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
       return res.end(JSON.stringify(this.data))
     }
-    if (u.pathname === '/' || u.pathname === '/index.html') {
+    if (page) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       return res.end(this.render())
     }
@@ -78,7 +109,7 @@ export class InsightsViewer {
 <h2>会话时间线</h2><div id="traceBar"><button onclick="clearTrace()">返回全部</button><span id="traceMsg"></span></div>
 <select id="sess" onchange="show()">${sessionHtml}</select><div class="timeline" id="tl"></div>
 <script>
-const DATA=${JSON.stringify(this.data)};
+const DATA=JSON.parse(${inlineJSON(this.data)});
 const KN=DATA.knowledge||[];
 
 // 与 src/core/timeline.js 的 provenanceOf 同构：浏览器端不引模块，
@@ -129,4 +160,11 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;',
 show();
 </script></body></html>`
   }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const dataFile = process.env.INSIGHTS_DATA_FILE || path.resolve('insights-data.json')
+  const viewer = new InsightsViewer({ dataFile })
+  await viewer.start()
+  console.log('DSH Insights http://127.0.0.1:' + viewer.port)
 }

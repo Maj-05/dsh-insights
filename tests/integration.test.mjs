@@ -78,3 +78,31 @@ test('查看来源只标记窗口内命中的一行，兼容重复和缺失的�
     assert.doesNotMatch(nodes.tl.innerHTML, /row hit/)
   }
 })
+
+test('HTTP 刷新快照，保留特殊文本和最后一次有效数据', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'insights 文件 '))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const dataFile = path.join(dir, 'snapshot.json')
+  const viewer = new InsightsViewer({ port: 0, dataFile })
+  await viewer.start()
+  t.after(() => viewer.stop())
+  const base = 'http://127.0.0.1:' + viewer.server.address().port
+  const read = async () => (await fetch(base + '/api/data')).json()
+  const text = '前</ScRiPt> & " \\ <测试> 后'
+  const data = { knowledge: [{ text }], timelines: { s: [{ detail: text }] } }
+  await fs.writeFile(dataFile, JSON.stringify(data))
+  const html = await (await fetch(base + '/index.html')).text()
+  const script = html.match(/<script>([^]*?)<\/script>/i)[1]
+  const nodes = { sess: { value: 's' }, tl: {} }
+  const document = { getElementById: id => nodes[id] }
+  assert.equal(runInNewContext(script + '\nDATA.knowledge[0].text', { document }), text)
+  assert.match(nodes.tl.innerHTML, /&lt;\/ScRiPt&gt;/)
+  for (const invalid of ['{', '{}', '{"knowledge":[{"text":{}}],"timelines":{}}', '{"knowledge":[null],"timelines":{}}',
+    '{"knowledge":[],"timelines":[]}', '{"knowledge":[],"timelines":{"s":[null]}}']) {
+    await fs.writeFile(dataFile, invalid)
+    assert.deepEqual(await read(), data)
+  }
+  const empty = { knowledge: [], timelines: {} }
+  await fs.writeFile(dataFile, JSON.stringify(empty))
+  assert.deepEqual(await read(), empty)
+})
