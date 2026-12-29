@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
@@ -49,4 +50,31 @@ test('端到端：事件→时间线→知识→序列化', () => {
   assert.ok(kb.stats().total >= 2)
   const json = JSON.stringify({ knowledge: kb.toJSON(), timelines: { s1: tl } })
   assert.ok(json.includes('SQLite'))
+})
+
+test('查看来源只标记窗口内命中的一行，兼容重复和缺失的序号', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'insights-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const dataFile = path.join(dir, 'snapshot.json')
+  const items = buildTimeline([1, 2, 3, 4, 5, 5, null].map((seq, at) => ({
+    seq, at, type: 'user', text: 'event-' + at,
+  })))
+  const knowledge = [6, 4].map(i => ({ sessionId: 's', seq: items[i].seq, text: items[i].detail }))
+  await fs.writeFile(dataFile, JSON.stringify({ knowledge, timelines: { s: items } }))
+  const viewer = new InsightsViewer({ port: 0, dataFile })
+  await viewer.start()
+  t.after(() => viewer.stop())
+  const html = await (await fetch('http://127.0.0.1:' + viewer.server.address().port)).text()
+  const nodes = { sess: {}, tl: {}, traceBar: { style: {} }, traceMsg: {} }
+  const document = { getElementById: id => nodes[id], querySelectorAll: () => [] }
+  const { trace, clearTrace } = runInNewContext(html.match(/<script>([^]*?)<\/script>/)[1] +
+    '\n;({ trace, clearTrace })', { document })
+  for (const [i, entry] of knowledge.entries()) {
+    trace(i)
+    const hits = nodes.tl.innerHTML.split('<div class="row ').filter(row => row.startsWith('hit"'))
+    assert.equal(hits.length, 1)
+    assert.ok(hits[0].includes(entry.text))
+    clearTrace()
+    assert.doesNotMatch(nodes.tl.innerHTML, /row hit/)
+  }
 })

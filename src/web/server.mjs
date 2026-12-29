@@ -80,7 +80,6 @@ export class InsightsViewer {
 <script>
 const DATA=${JSON.stringify(this.data)};
 const KN=DATA.knowledge||[];
-let hitSeq=null; // 当前溯源的命中 seq；show() 据此高亮
 
 // 与 src/core/timeline.js 的 provenanceOf 同构：浏览器端不引模块，
 // 只保留渲染需要的那部分决策（按 seq 精确匹配，退化为文本包含）。
@@ -102,14 +101,12 @@ function trace(i){
   const p=provenance(k,items);
   const bar=document.getElementById('traceBar'), msg=document.getElementById('traceMsg');
   bar.style.display='block';
-  if(!p){ msg.textContent='这条知识来自「'+(sid||'未知会话')+'」，但该会话的时间线里已经找不到它了（可能已被裁剪）。'; hitSeq=null; show(); return; }
-  hitSeq=items[p.index].seq;
+  if(!p){ msg.textContent='这条知识来自「'+(sid||'未知会话')+'」，但该会话的时间线里已经找不到它了（可能已被裁剪）。'; show(); return; }
   msg.textContent='溯源「'+(k.label||k.type)+'」：位于 '+(sid)+'，第 '+(p.index+1)+'/'+items.length+' 条事件，下方显示前后各 3 条上下文。';
   show(p);
 }
 
 function clearTrace(){
-  hitSeq=null;
   document.getElementById('traceBar').style.display='none';
   document.querySelectorAll('.item').forEach(el=>el.classList.remove('active'));
   show();
@@ -121,8 +118,8 @@ function show(p){
   const all=(DATA.timelines||{})[id]||[];
   const items=p?p.items:all;
   if(!items.length){document.getElementById('tl').innerHTML='<p class="empty">无事件</p>';return;}
-  document.getElementById('tl').innerHTML=items.map(x=>{
-    const isHit=hitSeq!==null&&x.seq===hitSeq;
+  document.getElementById('tl').innerHTML=items.map((x,i)=>{
+    const isHit=p&&p.start+i===p.index;
     const cls=isHit?'row hit':(p?'row ctx':'row');
     return '<div class="'+cls+'"><span class="t">'+new Date(x.at).toLocaleTimeString('zh-CN',{hour12:false})+'</span><span class="k">['+esc(x.kind)+']</span> '+esc(x.title)+(isHit?'<span class="badge">知识来源</span>':'')+(x.detail?'<div class="meta">'+esc(x.detail)+'</div>':'')+'</div>';
   }).join('');
