@@ -23,7 +23,7 @@
 node src/web/server.mjs        # http://127.0.0.1:7790
 ```
 
-读取 `insights-data.json`（Host 插件导出的知识与时间线快照）并以网页展示。
+默认读取当前目录的 `insights-data.json`，也可用 `INSIGHTS_DATA_FILE` 指定快照路径。刷新网页或请求 `/api/data` 时重新读取。文件暂时不可读、JSON 不完整或列表结构错误时，继续显示上一次有效快照。
 
 ### 数据从哪来
 
