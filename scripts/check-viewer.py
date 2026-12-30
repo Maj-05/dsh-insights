@@ -12,7 +12,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright
     snapshot = Path(directory) / 'synthetic.json'
     snapshot.write_text(json.dumps({
         'knowledge': [{'sessionId': 'a', 'seq': 1, 'text': 'first'}],
-        'timelines': {'a': [{'seq': 1, 'detail': 'first'}],
+        'timelines': {'a': [
+                          {'seq': 1, 'kind': 'user', 'detail': 'first'},
+                          {'seq': 2, 'kind': 'tool-call', 'title': 'Run', 'detail': 'find'},
+                          {'seq': 3, 'kind': 'tool-result', 'detail': 'Failed'},
+                          {'seq': 4, 'kind': 'turn-error', 'detail': 'timeout'},
+                          {'seq': 5, 'kind': 'tool-result', 'detail': 'ok'},
+                      ],
                       'b': [{'seq': 1, 'detail': 'second'}]},
     }))
     server = subprocess.Popen(
@@ -24,6 +30,28 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright
         page = browser.new_page()
         page.set_default_timeout(3000)
         page.goto('http://127.0.0.1:7790/')
+        details = page.locator('.row .meta')
+        page.select_option('#kind', 'errors')
+        assert details.all_text_contents() == ['Failed', 'timeout']
+        page.fill('#query', 'TIME')
+        assert details.all_text_contents() == ['timeout']
+        page.select_option('#kind', 'kind:tool-call')
+        assert '没有匹配' in page.locator('#tl').inner_text()
+        page.fill('#query', 'run')
+        assert details.all_text_contents() == ['find']
+        page.locator('.item').click()
+        assert page.input_value('#kind') == page.input_value('#query') == ''
+        assert page.locator('.hit .meta').inner_text() == 'first'
+        page.get_by_text('返回全部').click()
+        assert details.count() == 5
+        page.select_option('#kind', 'kind:tool-result')
+        assert details.all_text_contents() == ['Failed', 'ok']
+        page.get_by_text('重置筛选').click()
+        assert details.count() == 5
+        page.fill('#query', 'first')
+        page.select_option('#sess', 'b')
+        assert details.all_text_contents() == ['second']
+        assert page.input_value('#query') == ''
         page.locator('.item').click()
         assert page.locator('.hit .meta').inner_text() == 'first'
         page.select_option('#sess', 'b')

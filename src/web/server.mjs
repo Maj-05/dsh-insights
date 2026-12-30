@@ -86,6 +86,13 @@ export class InsightsViewer {
       : '<option value="">暂无会话</option>'
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSH Insights</title>
 <style>body{font-family:system-ui,sans-serif;max-width:1000px;margin:32px auto;padding:0 20px;color:#222}h1{font-size:22px}h2{font-size:16px;margin-top:28px}.item{border:1px solid #ddd;border-radius:8px;padding:12px;margin:8px 0}.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;background:#eee;color:#555}.tag.decision{background:#e8f0e8;color:#2d6a2d}.tag.todo{background:#fff3d6;color:#8a6a00}.tag.bug{background:#fde8e8;color:#a33}.tag.config{background:#e6eef8;color:#2a5a8a}.txt{margin:8px 0}.meta{font-size:11px;color:#999}select{width:100%;padding:8px;margin-bottom:12px}.timeline{max-height:500px;overflow:auto;border:1px solid #ddd;border-radius:8px}.row{padding:8px 12px;border-bottom:1px solid #eee;font-size:13px}.row .t{color:#999;margin-right:10px}.row .k{color:#666;font-size:11px}.empty{color:#999}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.filters select,.filters input,.filters button{padding:8px;border:1px solid #bbc5d1;border-radius:6px;background:white;color:#222}
+.filters select{width:auto;max-width:100%;margin:0}
+.filters input{flex:1;min-width:140px}
+.filters button{cursor:pointer;color:#245b95}
+.filters output{font-size:13px;color:#555}
+.timeline .empty{padding:0 12px;color:#555}
 .item{cursor:pointer;transition:border-color .15s,background .15s}
 .item:hover{border-color:#8bb0d8;background:#f7fbff}
 .item.active{border-color:#3a7bd5;background:#eef5ff}
@@ -99,7 +106,14 @@ export class InsightsViewer {
 <body><h1>DSH Insights · 会话洞察</h1>
 <h2>跨会话知识库（${kn.length} 条）</h2>${knowledgeHtml}
 <h2>会话时间线</h2><div id="traceBar"><button onclick="clearTrace()">返回全部</button><span id="traceMsg"></span></div>
-<select id="sess" onchange="clearTrace()">${sessionHtml}</select><div class="timeline" id="tl"></div>
+<select id="sess" aria-label="会话" onchange="resetFilters();clearTrace()">${sessionHtml}</select>
+<div class="filters">
+<select id="kind" aria-label="事件类型" onchange="clearTrace()"></select>
+<input id="query" type="search" aria-label="搜索事件标题或详情" placeholder="搜索事件标题或详情" oninput="clearTrace()">
+<button onclick="resetFilters();clearTrace()">重置筛选</button>
+<output id="count" aria-live="polite"></output>
+</div>
+<div class="timeline" id="tl"></div>
 <script>
 const DATA=JSON.parse(${inlineJSON(this.data)});
 const KN=DATA.knowledge||[];
@@ -116,10 +130,36 @@ function provenance(k,items){
   return {index:i,start,items:items.slice(start,end)};
 }
 
+const kind=document.getElementById('kind');
+const query=document.getElementById('query');
+function sessionItems(){
+  return DATA.timelines[document.getElementById('sess').value]||[];
+}
+
+function resetFilters(){
+  const types=new Set(sessionItems().map(x=>x.kind).filter(Boolean));
+  kind.innerHTML='<option value="">全部事件</option><option value="errors">错误（回合或工具）</option>'+
+    [...types].map(type=>'<option value="kind:'+esc(type)+'">'+
+      (type==='tool-call'?'工具调用 · ':'')+esc(type)+'</option>').join('');
+  kind.value='';
+  query.value='';
+}
+
+function filtered(items){
+  const needle=query.value.trim().toLowerCase();
+  return items.filter(x=>{
+    if(kind.value==='errors'){
+      if(x.kind!=='turn-error' && !(x.kind==='tool-result' && /error|fail/i.test(x.detail))) return false;
+    }else if(kind.value && kind.value!=='kind:'+x.kind) return false;
+    return !needle || [x.title,x.detail].some(text=>String(text??'').toLowerCase().includes(needle));
+  });
+}
+
 function trace(i){
   const k=KN[i]; if(!k) return;
   const sid=k.sessionId; const items=(DATA.timelines||{})[sid]||[];
   document.getElementById('sess').value=sid;
+  resetFilters();
   document.querySelectorAll('.item').forEach(el=>el.classList.toggle('active',+el.dataset.k===i));
   const p=provenance(k,items);
   const bar=document.getElementById('traceBar'), msg=document.getElementById('traceMsg');
@@ -127,6 +167,7 @@ function trace(i){
   if(!p){ msg.textContent='这条知识来自「'+(sid||'未知会话')+'」，但该会话的时间线里已经找不到它了（可能已被裁剪）。'; show(); return; }
   msg.textContent='溯源「'+(k.label||k.type)+'」：位于 '+(sid)+'，第 '+(p.index+1)+'/'+items.length+' 条事件，下方显示前后各 3 条上下文。';
   show(p);
+  document.querySelector('.row.hit')?.scrollIntoView({block:'nearest'});
 }
 
 function clearTrace(){
@@ -135,12 +176,16 @@ function clearTrace(){
   show();
 }
 
-// 传入 p 时只渲染窗口；否则渲染整条时间线。
+// 传入 p 时只渲染窗口；否则筛选当前会话。
 function show(p){
-  const id=document.getElementById('sess').value;
-  const all=(DATA.timelines||{})[id]||[];
-  const items=p?p.items:all;
-  if(!items.length){document.getElementById('tl').innerHTML='<p class="empty">无事件</p>';return;}
+  const all=sessionItems();
+  const items=p?p.items:filtered(all);
+  document.getElementById('count').textContent=items.length+' / '+all.length+' 条';
+  if(!items.length){
+    document.getElementById('tl').innerHTML='<p class="empty">'+
+      (all.length?'没有匹配的事件，请调整或重置筛选。':'无事件')+'</p>';
+    return;
+  }
   document.getElementById('tl').innerHTML=items.map((x,i)=>{
     const isHit=p&&p.start+i===p.index;
     const cls=isHit?'row hit':(p?'row ctx':'row');
@@ -149,6 +194,7 @@ function show(p){
 }
 
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+resetFilters();
 show();
 </script></body></html>`
   }
