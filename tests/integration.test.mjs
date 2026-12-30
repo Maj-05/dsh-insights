@@ -106,3 +106,37 @@ test('HTTP 刷新快照，保留特殊文本和最后一次有效数据', async 
   await fs.writeFile(dataFile, JSON.stringify(empty))
   assert.deepEqual(await read(), empty)
 })
+
+test('查看器仅提供页面和数据的 GET/HEAD，快照暂时缺失时保留数据', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'viewer-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const dataFile = path.join(dir, 'fixture.json')
+  const data = { knowledge: [], timelines: { s: [{ detail: 'synthetic' }] } }
+  await fs.writeFile(dataFile, JSON.stringify(data))
+  const viewer = new InsightsViewer({ port: 0, dataFile, dir })
+  await viewer.start()
+  t.after(() => viewer.stop())
+  const base = 'http://127.0.0.1:' + viewer.server.address().port
+  for (const route of ['/fixture.json', '/server.mjs', '//invalid', '/api/data/']) {
+    const response = await fetch(base + route)
+    assert.equal(response.status, 404)
+    assert.equal(await response.text(), '')
+  }
+  await fs.unlink(dataFile)
+  for (const route of ['/', '/index.html', '/api/data']) {
+    const url = base + route + '?refresh=1'
+    const post = await fetch(url, { method: 'POST' })
+    assert.equal(post.status, 405)
+    assert.equal(post.headers.get('allow'), 'GET, HEAD')
+    assert.equal(await post.text(), '')
+    const head = await fetch(url, { method: 'HEAD' })
+    assert.equal(head.status, 200)
+    assert.equal(await head.text(), '')
+    const get = await fetch(url)
+    assert.equal(get.status, 200)
+    assert.equal(get.headers.get('content-type'), head.headers.get('content-type'))
+    assert.equal(get.headers.get('cache-control'), 'no-store')
+    if (route === '/api/data') assert.deepEqual(await get.json(), data)
+    else assert.match(await get.text(), /synthetic/)
+  }
+})
