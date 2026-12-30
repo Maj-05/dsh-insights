@@ -5,9 +5,8 @@
 import http from 'node:http'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 
-const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8' }
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -27,10 +26,9 @@ function inlineJSON(data) {
 }
 
 export class InsightsViewer {
-  constructor({ port = 7790, dataFile, dir = path.dirname(fileURLToPath(import.meta.url)) } = {}) {
+  constructor({ port = 7790, dataFile } = {}) {
     this.port = port
     this.dataFile = dataFile
-    this.dir = dir
     this.data = { knowledge: [], timelines: {} }
   }
 
@@ -56,28 +54,22 @@ export class InsightsViewer {
   async stop() { if (this.server) await new Promise(r => this.server.close(r)) }
 
   async _handle(req, res) {
-    const u = new URL(req.url, 'http://x')
-    const page = u.pathname === '/' || u.pathname === '/index.html'
-    if (page || u.pathname === '/api/data') {
-      await this.load()
-      res.setHeader('Cache-Control', 'no-store')
+    const pathname = req.url.split('?', 1)[0]
+    const api = pathname === '/api/data'
+    if (!api && pathname !== '/' && pathname !== '/index.html') {
+      return res.writeHead(404).end()
     }
-    if (u.pathname === '/api/data') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      return res.end(JSON.stringify(this.data))
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return res.writeHead(405, { Allow: 'GET, HEAD' }).end()
     }
-    if (page) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-      return res.end(this.render())
-    }
-    let file = u.pathname.slice(1)
-    const fp = path.join(this.dir, file)
-    if (!fp.startsWith(this.dir)) { res.writeHead(403).end(); return }
-    try {
-      const buf = await fs.readFile(fp)
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'text/plain' })
-      res.end(buf)
-    } catch { res.writeHead(404).end('404') }
+
+    await this.load()
+    res.writeHead(200, {
+      'Cache-Control': 'no-store',
+      'Content-Type': api ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8',
+    })
+    if (req.method === 'HEAD') return res.end()
+    res.end(api ? JSON.stringify(this.data) : this.render())
   }
 
   render() {
@@ -107,7 +99,7 @@ export class InsightsViewer {
 <body><h1>DSH Insights · 会话洞察</h1>
 <h2>跨会话知识库（${kn.length} 条）</h2>${knowledgeHtml}
 <h2>会话时间线</h2><div id="traceBar"><button onclick="clearTrace()">返回全部</button><span id="traceMsg"></span></div>
-<select id="sess" onchange="show()">${sessionHtml}</select><div class="timeline" id="tl"></div>
+<select id="sess" onchange="clearTrace()">${sessionHtml}</select><div class="timeline" id="tl"></div>
 <script>
 const DATA=JSON.parse(${inlineJSON(this.data)});
 const KN=DATA.knowledge||[];
