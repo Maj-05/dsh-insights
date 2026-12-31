@@ -138,18 +138,25 @@ function sessionItems(){
 
 function resetFilters(){
   const types=new Set(sessionItems().map(x=>x.kind).filter(Boolean));
-  kind.innerHTML='<option value="">全部事件</option><option value="errors">错误（回合或工具）</option>'+
+  kind.innerHTML='<option value="">全部事件</option><option value="errors">回合错误与疑似工具错误</option>'+
     [...types].map(type=>'<option value="kind:'+esc(type)+'">'+
       (type==='tool-call'?'工具调用 · ':'')+esc(type)+'</option>').join('');
   kind.value='';
   query.value='';
 }
 
+function possibleToolError(x){
+  if(x.kind!=='tool-result') return false;
+  // 只去掉明确的否定短语，保留同一条结果中的其他错误提示。
+  const text=String(x.detail??'').replace(/\\b(?:no|0)\\s+(?:errors?|failures?)\\b/gi,'');
+  return /error|fail/i.test(text);
+}
+
 function filtered(items){
   const needle=query.value.trim().toLowerCase();
   return items.filter(x=>{
     if(kind.value==='errors'){
-      if(x.kind!=='turn-error' && !(x.kind==='tool-result' && /error|fail/i.test(x.detail))) return false;
+      if(x.kind!=='turn-error' && !possibleToolError(x)) return false;
     }else if(kind.value && kind.value!=='kind:'+x.kind) return false;
     return !needle || [x.title,x.detail].some(text=>String(text??'').toLowerCase().includes(needle));
   });
@@ -188,8 +195,10 @@ function show(p){
   }
   document.getElementById('tl').innerHTML=items.map((x,i)=>{
     const isHit=p&&p.start+i===p.index;
+    const hint=kind.value==='errors' && x.kind==='tool-result'
+      ? '<span class="badge">疑似错误（文本匹配）</span>' : '';
     const cls=isHit?'row hit':(p?'row ctx':'row');
-    return '<div class="'+cls+'"><span class="t">'+new Date(x.at).toLocaleTimeString('zh-CN',{hour12:false})+'</span><span class="k">['+esc(x.kind)+']</span> '+esc(x.title)+(isHit?'<span class="badge">知识来源</span>':'')+(x.detail?'<div class="meta">'+esc(x.detail)+'</div>':'')+'</div>';
+    return '<div class="'+cls+'"><span class="t">'+new Date(x.at).toLocaleTimeString('zh-CN',{hour12:false})+'</span><span class="k">['+esc(x.kind)+']</span> '+esc(x.title)+hint+(isHit?'<span class="badge">知识来源</span>':'')+(x.detail?'<div class="meta">'+esc(x.detail)+'</div>':'')+'</div>';
   }).join('');
 }
 

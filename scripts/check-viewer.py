@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright
                           {'seq': 2, 'kind': 'tool-call', 'title': 'Run', 'detail': 'find'},
                           {'seq': 3, 'kind': 'tool-result', 'detail': 'Failed'},
                           {'seq': 4, 'kind': 'turn-error', 'detail': 'timeout'},
-                          {'seq': 5, 'kind': 'tool-result', 'detail': 'ok'},
+                          {'seq': 5, 'kind': 'tool-result', 'detail': 'no error'},
                       ],
                       'b': [{'seq': 1, 'detail': 'second'}]},
     }))
@@ -32,8 +32,12 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright
         page.goto('http://127.0.0.1:7790/')
         details = page.locator('.row .meta')
         page.select_option('#kind', 'errors')
+        assert page.locator('#count').inner_text() == '2 / 5 条'
+        assert page.locator('.row .badge').all_text_contents() == ['疑似错误（文本匹配）']
         assert details.all_text_contents() == ['Failed', 'timeout']
+        assert page.locator('.row').first.locator('.badge').count() == 1
         page.fill('#query', 'TIME')
+        assert page.locator('.row .badge').count() == 0
         assert details.all_text_contents() == ['timeout']
         page.select_option('#kind', 'kind:tool-call')
         assert '没有匹配' in page.locator('#tl').inner_text()
@@ -45,7 +49,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright
         page.get_by_text('返回全部').click()
         assert details.count() == 5
         page.select_option('#kind', 'kind:tool-result')
-        assert details.all_text_contents() == ['Failed', 'ok']
+        assert details.all_text_contents() == ['Failed', 'no error']
         page.get_by_text('重置筛选').click()
         assert details.count() == 5
         page.fill('#query', 'first')

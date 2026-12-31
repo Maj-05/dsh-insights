@@ -145,8 +145,8 @@ test('时间线组合筛选保持原序，错误只匹配回合错误和工具�
   const viewer = new InsightsViewer()
   const items = buildTimeline([
     { seq: 1, type: 'user', text: 'error' },
-    { seq: 2, type: 'tool-result', text: 'ERROR: disk' },
-    { seq: 3, type: 'tool-result', text: 'ok' },
+    { seq: 2, type: 'tool-result', text: 'no error at startup, ERROR: disk' },
+    { seq: 3, type: 'tool-result', text: 'No errors, 0 failures' },
     { seq: 4, type: 'turn-error', text: 'timeout' },
     { seq: 5, type: 'custom<event>', text: 'disk' },
   ])
@@ -159,7 +159,8 @@ test('时间线组合筛选保持原序，错误只匹配回合错误和工具�
   nodes.kind.value = 'errors'
   show()
   assert.equal(nodes.count.textContent, '2 / 5 条')
-  assert.match(nodes.tl.innerHTML, /ERROR: disk.*timeout/)
+  assert.match(nodes.tl.innerHTML, /疑似错误.*ERROR: disk.*timeout/)
+  assert.equal(nodes.tl.innerHTML.match(/疑似错误/g).length, 1)
   nodes.query.value = ' DISK '
   show()
   assert.equal(nodes.count.textContent, '1 / 5 条')
